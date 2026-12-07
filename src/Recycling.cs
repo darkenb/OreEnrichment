@@ -146,12 +146,14 @@ namespace OreEnrichment
                     if (t == count)
                         foreach (int b in g.Bonus)
                             if (band.Count + 1 < Precious.MaxIcons) band.Add(b);  // one icon is the input
-                    double worth = DropWorth.TryGetValue(g.Source, out double w) ? w : 20, most = band.Max(cost);
-                    int inN = Math.Max(1, (int)Math.Ceiling(band.Count * most / worth - 1e-9));
-                    double share = inN * worth / band.Count;  // each item gets an even part of the drops' worth
-                    int hardest = band.First(i => cost(i) == most);
+                    if (band.Count == 0) continue;
+                    double SafeCost(int id) { double c = cost(id); return c > 0 && !double.IsNaN(c) && !double.IsInfinity(c) ? c : 1.0; }
+                    double worth = DropWorth.TryGetValue(g.Source, out double w) && w > 0 ? w : 20, most = band.Max(SafeCost);
+                    int inN = (int)Math.Min(int.MaxValue, Math.Max(1.0, Math.Ceiling(band.Count * most / worth - 1e-9)));
+                    double share = (double)inN * worth / band.Count;  // each item gets an even part of the drops' worth
+                    int hardest = band.First(i => SafeCost(i) == most);
                     levels.Add(new Level { Group = g, Number = t, InN = inN, Out = band.ToArray(), Hardest = hardest, Type = type(hardest),
-                        OutN = band.Select(i => Math.Max(1, (int)Math.Round(share / cost(i)))).ToArray() });
+                        OutN = band.Select(i => (int)Math.Min(int.MaxValue, Math.Max(1.0, Math.Round(share / SafeCost(i))))).ToArray() });
                 }
             }
             return levels;
@@ -177,6 +179,14 @@ namespace OreEnrichment
         static readonly string[] Roman = { "", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X" };
         static string Number(int n) => n < Roman.Length ? Roman[n] : n.ToString();
 
+        public static bool HasNonProductiveOutput(int[] outputs, Func<int, bool> isBuilding, Func<int, bool> hasNonProductiveRecipe)
+        {
+            if (outputs == null) return false;
+            foreach (int id in outputs)
+                if (isBuilding(id) || hasNonProductiveRecipe(id)) return true;
+            return false;
+        }
+
         // This mod's own recipes (copies, enrichment, gold and silver, catalysis) do not set what an item costs.
         static bool Mine(int id) => (id > 7000 && id < 9000) || (id >= 9501 && id <= 9699) || (id > 10000 && id < 12000);
 
@@ -199,6 +209,10 @@ namespace OreEnrichment
                     if (!makes.TryGetValue(f, out var set)) makes[f] = set = new HashSet<int>();
                     foreach (int t in r.Out) set.Add(t);
                 }
+            var nonProductiveItems = new HashSet<int>();
+            foreach (var xr in LDB.recipes.dataArray)
+                if (xr != null && !Mine(xr.ID) && xr.NonProductive && xr.Results != null)
+                    foreach (int o in xr.Results) nonProductiveItems.Add(o);
             var made = new List<RecipeProto>();
             var techs = new List<TechProto>();
             var last = new Dictionary<string, int>();
@@ -218,19 +232,22 @@ namespace OreEnrichment
                     continue;
                 }
                 if (l.Number == 1 && l.Group.First > 1 && !last.ContainsKey(key)) { dropped.Add(l.Group); skipped++; continue; }
+                if (l.Group.Row > 7) Plugin.Log.LogWarning("Dark Fog recycling group " + key + " placed past row 7 (row " + l.Group.Row + ")");
                 string group = l.Group.Name != null ? Lang.T(l.Group.Name) : LDB.items.Select(l.Group.Main[0]).name;
                 int col = l.Group.Slot * MaxLevels + l.Number;
                 var r = Precious.New(id, Lang.F("{0} Recycling: {1} {2}", source.name, group, Number(l.Shown)), l.Type, 60 * (l.Number + 1),
                     new[] { l.Group.Source }, new[] { l.InN }, l.Out, l.OutN, tab * 1000 + l.Group.Row * 100 + col);
+                r.NonProductive = HasNonProductiveOutput(l.Out, o => LDB.items.Select(o)?.CanBuild == true, nonProductiveItems.Contains);
                 r.Description = Lang.T("Turns Dark Fog drops into finished items worth about as much as the drops; the harder the item, the more drops it takes.");
                 Precious.Mark(r, l.Hardest, "badge-recycle");
                 made.Add(r);
                 int after = l.Number == 1 && l.Group.First == 1 ? TechId : last[key];
                 var hardest = LDB.items.Select(l.Hardest);
+                int gateTech = Plugin.TechUnlockingLatest(l.Out);
                 techs.Add(Plugin.NewTech(techId, Lang.F("Dark Fog Recycling: {0} {1}", group, Number(l.Shown)),
                     Lang.F("Turns {0} into {1}, in the building that makes them; each recipe is worth about as much as its drops.", source.name, group),
                     string.IsNullOrEmpty(hardest?.IconPath) ? Plugin.IconRoot + "tab-recycle" : hardest.IconPath,
-                    after, Plugin.TechUnlocking(l.Hardest), Math.Min(6, l.Number + 1), new[] { id }, new Vector2(x0 + (col - 1) * dx, y0 - (l.Group.Row - 1) * dy)));
+                    after, gateTech > 0 ? gateTech : Plugin.TechUnlocking(l.Hardest), Math.Min(6, l.Number + 1), new[] { id }, new Vector2(x0 + (col - 1) * dx, y0 - (l.Group.Row - 1) * dy)));
                 last[key] = techId;
             }
             if (made.Count == 0) return;

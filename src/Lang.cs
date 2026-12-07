@@ -83,7 +83,7 @@ namespace OreEnrichment
             ["Smelt dust with a rare-vein additive such as fire ice or unipolar magnets: three times the products of the ore."] = new[]
             {
                 "用可燃冰、单极磁石等珍奇矿物添加剂冶炼矿粉：产量为矿石的 3 倍。",
-                "Tozu yanan buz veya tek kutuplu mıknatıs gibi nadir damar katkılarıyla erit: cevherin verdiğinin üç katı ürün.",
+                "Tozu ateş buzu veya tek kutuplu mıknatıs gibi nadir damar katkılarıyla erit: cevherin verdiğinin üç katı ürün.",
             },
             ["Catalysed copies of recipes: three batches of the inputs and one catalyst give four batches of the products, in the same building. This stage covers recipes of its research level and uses {0} where the recipe does not already contain it."] = new[]
             {
@@ -194,8 +194,11 @@ namespace OreEnrichment
             ["Each extra unit gives {0} more {1}."] = new[] { "每份额外材料多得 {0} 份{1}。", "Her ek birim {0} {1} daha verir." },
         };
 
-        public static string T(string english) =>
-            Current != Language.English && texts.TryGetValue(english, out var t) ? t[(int)Current - 1] : english;
+        public static string T(string english)
+        {
+            int idx = (int)Current - 1;
+            return idx >= 0 && texts.TryGetValue(english, out var t) && idx < t.Length ? t[idx] : english;
+        }
 
         public static string F(string english, params object[] args) => string.Format(System.Globalization.CultureInfo.InvariantCulture, T(english), args);
 

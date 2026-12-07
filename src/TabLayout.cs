@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using CommonAPI.Systems;
 using HarmonyLib;
 using UnityEngine;
@@ -12,6 +13,9 @@ namespace OreEnrichment
     public static class TabLayout
     {
         internal static Func<IEnumerable<int>> Own = () => new int[0];
+        static readonly FieldInfo showDropOnlyField = AccessTools.Field(typeof(UILootFilter), "showDropOnly");
+        static readonly FieldInfo repCurrentTypeField = AccessTools.Field(typeof(UIReplicatorWindow), "currentType");
+        static readonly MethodInfo repOnTypeClickMethod = AccessTools.Method(typeof(UIReplicatorWindow), "OnTypeButtonClick");
 
         // Slot of a visible tab once the hidden tabs before it are taken out.
         public static int Slot(int index, ICollection<int> hidden) => index - hidden.Count(h => h < index);
@@ -34,13 +38,13 @@ namespace OreEnrichment
         {
             try
             {
-                if (Traverse.Create(__instance).Field<bool>("showDropOnly").Value) return;
+                if (showDropOnlyField != null && (bool)showDropOnlyField.GetValue(__instance)) return;
                 var buttons = __instance.filterTrans.GetComponentsInChildren<UITabButton>(true);
                 if (buttons.Length == 0) return;
                 if (itemless == null)
                 {
                     var used = new HashSet<int>(LDB.items.dataArray.Where(i => i != null && i.GridIndex >= 1101).Select(i => i.GridIndex / 1000));
-                    itemless = new HashSet<int>(Own().Where(t => !used.Contains(t)));
+                    itemless = new HashSet<int>(Own().Where(t => t > 0 && !used.Contains(t)));
                 }
                 // GenesisBook's places: x = slot * 70 - 54, the enemy drop button in the slot after the last tab.
                 Arrange(buttons, itemless, slot => new Vector2(slot * 70 - 54, -72f));
@@ -59,13 +63,20 @@ namespace OreEnrichment
                 var buttons = __instance.GetComponentsInChildren<UITabButton>(true);
                 if (buttons.Length == 0) return;
                 var history = GameMain.history;
+                if (history == null) return;
+                var own = new HashSet<int>(Own().Where(t => t > 0));
                 var open = new HashSet<int>(LDB.recipes.dataArray.Where(r => r != null && r.GridIndex >= 1101 && history.RecipeUnlocked(r.ID)).Select(r => r.GridIndex / 1000));
-                var hidden = new HashSet<int>(Own().Where(t => !open.Contains(t)));
-                foreach (var b in buttons) if (!hidden.Contains(b.tabIndex)) b.gameObject.SetActive(true);
+                var hidden = new HashSet<int>(own.Where(t => !open.Contains(t)));
+                // Only toggle visibility of our own tabs so other mods' intentionally hidden tabs stay hidden.
+                foreach (var b in buttons)
+                {
+                    if (own.Contains(b.tabIndex) && !hidden.Contains(b.tabIndex)) b.gameObject.SetActive(true);
+                    else if (!own.Contains(b.tabIndex) && !b.gameObject.activeSelf) hidden.Add(b.tabIndex);
+                }
                 // CommonAPI's places in the replicator: x = 70 * tab - 95.
                 Arrange(buttons, hidden, slot => new Vector2(70 * slot - 95, 50f));
-                var t = Traverse.Create(__instance);
-                if (hidden.Contains(t.Field<int>("currentType").Value)) AccessTools.Method(typeof(UIReplicatorWindow), "OnTypeButtonClick").Invoke(__instance, new object[] { 1 });
+                if (repCurrentTypeField != null && repOnTypeClickMethod != null && hidden.Contains((int)repCurrentTypeField.GetValue(__instance)))
+                    repOnTypeClickMethod.Invoke(__instance, new object[] { 1 });
             }
             catch (Exception e) { Plugin.Log.LogWarning("Replicator tabs left as they are: " + e.Message); }
         }

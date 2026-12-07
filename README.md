@@ -117,7 +117,7 @@ The drops of the Dark Fog turn into finished items on the "Recycling" tab. Every
 | Matter Recombinator | shells; Dyson sphere parts (sail, frame, component, rocket, EM rail ejector, vertical launching silo); top assembler, top smelter and jammer tower |
 | Negentropy Singularity | missiles; matrices IV-VI; power facilities IV-VI |
 | Core Element | plasma and antimatter capsules; fuel rods IV-VI; power facilities I-III |
-| 10 Energy Shards | jamming capsules; fuel rods I-III |
+| Energy Shard | jamming capsules; fuel rods I-III |
 
 The groups come from the loaded game, so GenesisBook's extra rounds, matrices and fuel rods are part of them. Every group but the ammunition runs from the cheapest item to the dearest; a group of more than six items is split in two, each half from its own drop. Power facilities are the accumulator, geothermal and fusion plants, ray receiver, artificial stars and (with GenesisBook) the isotope generator.
 
@@ -127,7 +127,7 @@ A recipe is worth about what its drops are worth. Every item costs the raw mater
 
 Each recipe runs in the building the game uses for its hardest item, so the levels spread over the assemblers, GenesisBook's other assembly buildings and, for matrices, the matrix lab.
 
-Each level opens after the previous one and after the technology that unlocks its hardest item, so nothing is made before it is researched. The first levels follow Dark Fog Recycling. Works with any Dark Fog settings, including BUG_DarkFogTuner's.
+Each level opens after the previous one and after the latest technology that unlocks any of its outputs, so nothing is made before it is researched. Recipes whose outputs include buildings or non-productive items cannot be proliferated for extra products. The first levels follow Dark Fog Recycling. Works with any Dark Fog settings, including DarkFogTuner's.
 
 ## Research
 
@@ -140,6 +140,7 @@ In the vanilla game each technology costs one more kind of matrix than the one b
 `BepInEx/config/bug.dsp.oreenrichment.cfg`:
 
 - `Language`: `English` (default), `Chinese` or `Turkish`, for the mod's own texts. Applies after restarting the game. Item and building names follow the game's language.
+- `[Modules] EnablePrecious`, `EnableCatalysis`, `EnableRecycling`: all `true` by default; restart required (disabling a module removes its items/recipes, so keep them enabled for existing saves that use them).
 
 ## Compatibility
 

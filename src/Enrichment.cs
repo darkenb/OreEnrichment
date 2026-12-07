@@ -9,9 +9,9 @@ using CommonAPI.Systems;
 using HarmonyLib;
 using UnityEngine;
 
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
-[assembly: AssemblyInformationalVersion("1.2.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyInformationalVersion("1.2.1")]
 
 namespace OreEnrichment
 {
@@ -19,6 +19,7 @@ namespace OreEnrichment
     public sealed class Alt
     {
         public int Id, Type, Time, Row, Col, Tech;  // Tech: 0 crushing, 1-3 enrichment tier
+        public int Ore = -1;      // crushing/washing: index into Tables.Ores (independent of visual column compaction)
         public int GbType;        // building type while GenesisBook has a building for it; 0: Type
         public int Normal;        // enrichment: what the normal recipe makes from the same main input
         public int[] In, InN, Out, OutN;
@@ -118,13 +119,16 @@ namespace OreEnrichment
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             if (a.Tech == 0)
-                return Lang.T(a.In.Length == 1 && Rare(a.Col - 1)
+            {
+                int ore = a.Ore >= 0 ? a.Ore : a.Col - 1;
+                return Lang.T(a.In.Length == 1 && Rare(ore)
                     ? "1 ore gives 1 dust.\nSmelted with an additive, dust gives 1.5 or 2 times what the ore gives in its normal recipe (Ore Enrichment I and II).\nWashing instead of crushing gives 1.5 times as much dust."
                     : a.In.Length == 1
                     ? "1 ore gives 1 dust.\nSmelted with an additive, dust gives 1.5, 2 or 3 times what the ore gives in its normal recipe (Ore Enrichment I to III).\nWashing instead of crushing gives 1.5 times as much dust."
-                    : Rare(a.Col - 1)
+                    : Rare(ore)
                     ? "2 ore and 1 water give 3 dust: 1.5 times the dust of crushing.\nThis multiplies with Ore Enrichment: washed dust ends up as 2.25 or 3 times what the ore gives in its normal recipe."
                     : "2 ore and 1 water give 3 dust: 1.5 times the dust of crushing.\nThis multiplies with Ore Enrichment: washed dust ends up as 2.25, 3 or 4.5 times what the ore gives in its normal recipe.");
+            }
             int normal = a.Normal;
             double gain = (double)a.OutN[0] / normal;
             bool fromDust = OreOf(a.In[0]) >= 0;
@@ -143,12 +147,14 @@ namespace OreEnrichment
         public static List<Alt> All(bool genesis = true)
         {
             var all = new List<Alt>();
+            int oreCol = 0;
             for (int o = 0; o < Ores.Length; o++)
             {
                 if (!Exists(o, genesis)) continue;
-                all.Add(new Alt { Id = o < BaseOres ? CrushBase + o : MoreCrushBase + o - BaseOres, Type = Assemble, Time = 30, Row = 1, Col = o + 1, Tech = 0, Handcraft = true, Name = OreNames[o] + " Ore Crushing",
+                oreCol++;
+                all.Add(new Alt { Id = o < BaseOres ? CrushBase + o : MoreCrushBase + o - BaseOres, Type = Assemble, Time = 30, Row = 1, Col = oreCol, Ore = o, Tech = 0, Handcraft = true, Name = OreNames[o] + " Ore Crushing",
                     In = new[] { Ores[o] }, InN = new[] { 1 }, Out = new[] { Dust(o) }, OutN = new[] { 1 } });
-                all.Add(new Alt { Id = o < BaseOres ? WashBase + o : MoreWashBase + o - BaseOres, Type = Chemical, Time = 90, Row = 2, Col = o + 1, Tech = 0, Name = OreNames[o] + " Ore Washing",
+                all.Add(new Alt { Id = o < BaseOres ? WashBase + o : MoreWashBase + o - BaseOres, Type = Chemical, Time = 90, Row = 2, Col = oreCol, Ore = o, Tech = 0, Name = OreNames[o] + " Ore Washing",
                     In = new[] { Ores[o], Water }, InN = new[] { 2, 1 }, Out = new[] { Dust(o) }, OutN = new[] { 3 } });
             }
             for (int p = 0; p < Products.Length; p++)
@@ -169,7 +175,7 @@ namespace OreEnrichment
         }
     }
 
-    [BepInPlugin(Guid, "BUG_OreEnrichment", "1.2.0")]
+    [BepInPlugin(Guid, "BUG_OreEnrichment", "1.2.1")]
     [BepInDependency(CommonAPIPlugin.GUID)]
     [BepInDependency("me.xiaoye97.plugin.Dyson.LDBTool")]
     [BepInDependency(GenesisGuid, BepInDependency.DependencyFlags.SoftDependency)]  // loaded first, so Awake can see it
@@ -181,46 +187,75 @@ namespace OreEnrichment
         internal static ManualLogSource Log;
         static readonly List<RecipeProto> recipes = new List<RecipeProto>();
         static List<Alt> alts;
-        static bool techsBuilt;
+        static bool techsBuilt, enablePrecious = true, enableCatalysis = true, enableRecycling = true;
+        static Harmony patcher;
 
         void Awake()
         {
             Log = Logger;
             bool genesis = BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey(GenesisGuid);
             alts = Tables.All(genesis);
-            var harmony = new Harmony(Guid);
+            var harmony = patcher = new Harmony(Guid);
             harmony.PatchAll(typeof(Plugin));
             harmony.PatchAll(typeof(Catalysis));
             harmony.PatchAll(typeof(TabLayout));
-            TabLayout.Own = () => new[] { tabIndex, preciousTab, preciousTab2, recycleTab }.Concat(catalysisTabs);
+            TabLayout.Own = () => new[] { tabIndex, preciousTab, preciousTab2, recycleTab }.Concat(catalysisTabs).Where(t => t > 0);
             Lang.Current = Config.Bind("General", "Language", Language.English,
                 "Language of the mod's own texts: English, Chinese or Turkish (applies after restarting the game). Item and building names follow the game's language.").Value;
+            enablePrecious = Config.Bind("Modules", "EnablePrecious", true,
+                "Enable gold and silver refining, electronics and construction recipes. Changing this affects saves that use them; applies after restart.").Value;
+            enableCatalysis = Config.Bind("Modules", "EnableCatalysis", true,
+                "Enable catalysed copies of recipes (3 batches + 1 catalyst -> 4 batches). Changing this affects saves that use them; applies after restart.").Value;
+            enableRecycling = Config.Bind("Modules", "EnableRecycling", true,
+                "Enable Dark Fog drop recycling recipes and techs. Changing this affects saves that use them; applies after restart.").Value;
             using (ProtoRegistry.StartModLoad(Guid))
             {
                 int tab = tabIndex = TabSystem.RegisterTab(Guid + ":tab", new TabData(Lang.T("Enrichment"), IconRoot + "tab"));
-                catalysisTabs = new[] { TabSystem.RegisterTab(Guid + ":cat1", new TabData(Lang.T("Catalysis"), IconRoot + "tab-cat")),
-                    TabSystem.RegisterTab(Guid + ":cat2", new TabData(Lang.T("Catalysis II"), IconRoot + "tab-cat")) };
+                catalysisTabs = enableCatalysis
+                    ? new[] { TabSystem.RegisterTab(Guid + ":cat1", new TabData(Lang.T("Catalysis"), IconRoot + "tab-cat")),
+                              TabSystem.RegisterTab(Guid + ":cat2", new TabData(Lang.T("Catalysis II"), IconRoot + "tab-cat")) }
+                    : new int[0];
+                int dustCol = 0;
                 for (int o = 0; o < Tables.Ores.Length; o++)
-                    if (Tables.Exists(o, genesis))
-                    ProtoRegistry.RegisterItem(Tables.Dust(o), Lang.F("{0} Dust", Lang.T(Tables.OreNames[o])),
+                {
+                    if (!Tables.Exists(o, genesis)) continue;
+                    dustCol++;
+                    var dust = ProtoRegistry.RegisterItem(Tables.Dust(o), Tables.OreNames[o] + " Dust",
                         Lang.F(Tables.Rare(o) ? "Crushed {0}: 1 per ore from crushing, 3 per 2 ore from washing. Smelted with an additive it gives 1.5 or 2 times what the ore gives in its normal recipe (Ore Enrichment I and II)." : "Crushed {0} ore: 1 per ore from crushing, 3 per 2 ore from washing. Smelted with an additive it gives 1.5, 2 or 3 times what the ore gives in its normal recipe (Ore Enrichment I to III).", Lang.T(Tables.OreNames[o])),
-                        IconRoot + Tables.Icons[o], ProtoRegistry.GetGridIndex(tab, o + 1, 1), 100, EItemType.Material).Productive = true;
-                preciousTab = TabSystem.RegisterTab(Guid + ":precious", new TabData("Au-Ag", IconRoot + "tab-precious"));
-                preciousTab2 = TabSystem.RegisterTab(Guid + ":precious2", new TabData("Au-Ag II", IconRoot + "tab-precious"));
-                recycleTab = TabSystem.RegisterTab(Guid + ":recycle", new TabData(Lang.T("Recycling"), IconRoot + "tab-recycle"));
-                for (int i = 0; i < Precious.Items.Length; i++)
-                    ProtoRegistry.RegisterItem(Precious.Items[i], Lang.T(Precious.ItemNames[i]), Lang.T(PreciousItemDescs[i]),
-                        IconRoot + Precious.ItemIcons[i], ProtoRegistry.GetGridIndex(preciousTab, i + 1, 1), 100, EItemType.Material).Productive = true;
+                        IconRoot + Tables.Icons[o], ProtoRegistry.GetGridIndex(tab, dustCol, 1), 100, EItemType.Material);
+                    dust.name = Lang.F("{0} Dust", Lang.T(Tables.OreNames[o]));
+                    dust.Productive = true;
+                }
+                if (enablePrecious)
+                {
+                    preciousTab = TabSystem.RegisterTab(Guid + ":precious", new TabData("Au-Ag", IconRoot + "tab-precious"));
+                    preciousTab2 = TabSystem.RegisterTab(Guid + ":precious2", new TabData("Au-Ag II", IconRoot + "tab-precious"));
+                    for (int i = 0; i < Precious.Items.Length; i++)
+                    {
+                        var pItem = ProtoRegistry.RegisterItem(Precious.Items[i], Precious.ItemNames[i], Lang.T(PreciousItemDescs[i]),
+                            IconRoot + Precious.ItemIcons[i], ProtoRegistry.GetGridIndex(preciousTab, i + 1, 1), 100, EItemType.Material);
+                        pItem.name = Lang.T(Precious.ItemNames[i]);
+                        pItem.Productive = true;
+                    }
+                }
+                if (enableRecycling)
+                    recycleTab = TabSystem.RegisterTab(Guid + ":recycle", new TabData(Lang.T("Recycling"), IconRoot + "tab-recycle"));
                 foreach (var a in alts)
                 {
+                    // Stable English Name key so LDBTool's CustomID mapping never breaks when Language changes; translated .name is applied in BuildTechs.
                     var r = ProtoRegistry.RegisterRecipe(a.Id, (ERecipeType)a.Type, a.Time, a.In, a.InN, a.Out, a.OutN, "", 0,
-                        ProtoRegistry.GetGridIndex(tab, a.Col, a.Row),
-                        a.Tech > 0 ? a.Name : Lang.F(a.In.Length == 1 ? "{0} Ore Crushing" : "{0} Ore Washing", Lang.T(Tables.OreNames[a.Col - 1])), "");
+                        ProtoRegistry.GetGridIndex(tab, a.Col, a.Row), a.Name, "");
                     r.Handcraft = a.Handcraft;
                     r.Explicit = true;  // listed under its own name, not as the product's default recipe
                     recipes.Add(r);
                 }
             }
+        }
+
+        void OnDestroy()
+        {
+            patcher?.UnpatchSelf();
+            patcher = null;
         }
 
         static readonly string[] PreciousItemDescs =
@@ -257,17 +292,28 @@ namespace OreEnrichment
         internal static Sprite Badged(Sprite icon, string badge)
         {
             var mark = Icon(badge);
-            if (icon == null || mark == null) return icon;
+            if (icon == null || icon.texture == null || mark == null || mark.texture == null) return icon;
             var rt = RenderTexture.GetTemporary(80, 80, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             var before = RenderTexture.active;
-            Graphics.Blit(icon.texture, rt);  // game icons are not readable; a blit is
+            Rect sr = icon.rect;
+            if (sr.width > 0 && sr.height > 0 && (sr.width < icon.texture.width || sr.height < icon.texture.height))
+            {
+                var scale = new Vector2(sr.width / icon.texture.width, sr.height / icon.texture.height);
+                var offset = new Vector2(sr.x / icon.texture.width, sr.y / icon.texture.height);
+                Graphics.Blit(icon.texture, rt, scale, offset);
+            }
+            else Graphics.Blit(icon.texture, rt);  // game icons are not readable; a blit is
             RenderTexture.active = rt;
             var tex = new Texture2D(80, 80, TextureFormat.RGBA32, true);
             tex.ReadPixels(new Rect(0, 0, 80, 80), 0, 0);
             RenderTexture.active = before;
             RenderTexture.ReleaseTemporary(rt);
             Color32[] under = tex.GetPixels32(), over = mark.texture.GetPixels32();
-            if (over.Length != under.Length) return icon;
+            if (over.Length != under.Length)
+            {
+                UnityEngine.Object.Destroy(tex);
+                return icon;
+            }
             for (int i = 0; i < under.Length; i++)
             {
                 int a = over[i].a;
@@ -276,7 +322,7 @@ namespace OreEnrichment
                     (byte)((over[i].b * a + under[i].b * (255 - a)) / 255), (byte)Math.Max(a, under[i].a));
             }
             tex.SetPixels32(under);
-            tex.Apply(true);
+            tex.Apply(true, true);
             return Sprite.Create(tex, new Rect(0, 0, 80, 80), new Vector2(0.5f, 0.5f));
         }
 
@@ -286,9 +332,12 @@ namespace OreEnrichment
             {
                 var a = alts[i];
                 string badge = a.Tech > 0 ? "badge-" + a.Tech : a.In.Length > 1 ? "badge-wash" : null;
-                if (badge == null) continue;
-                var sprite = Badged(LDB.items.Select(a.Out[0])?.iconSprite, badge);
-                if (sprite != null) Traverse.Create(recipes[i]).Field("_iconSprite").SetValue(sprite);
+                if (badge == null || a.Out == null || a.Out.Length == 0) continue;
+                int outId = a.Out[0];
+                // Share the product's atlas cell during IconSet.Create (via Catalysis.Mark) so enrichment/washing
+                // recipes do not overflow DSP's 625-cell GPU icon atlas; badges overlay in grids and bake into
+                // _iconSprite afterwards for tooltips and building panels.
+                Catalysis.Mark(recipes[i], () => LDB.items.Select(outId)?.iconSprite, badge);
             }
         }
 
@@ -306,6 +355,10 @@ namespace OreEnrichment
         // Asked of the picker itself, so the game's filter and other mods' changes to it (building families) both count.
         static int tabIndex, preciousTab, preciousTab2, recycleTab;
         static int[] catalysisTabs = new int[0];
+        static readonly FieldInfo pickerCurrentTypeField = AccessTools.Field(typeof(UIRecipePicker), "currentType");
+        static readonly FieldInfo pickerProtoArrayField = AccessTools.Field(typeof(UIRecipePicker), "protoArray");
+        static readonly MethodInfo pickerOnTypeClickMethod = AccessTools.Method(typeof(UIRecipePicker), "OnTypeButtonClick");
+        static readonly FieldInfo tabButtonIndexField = AccessTools.Field(typeof(UITabButton), "tabIndex");
 
         [HarmonyPostfix, HarmonyPatch(typeof(UIRecipePicker), "_OnOpen")]
         [HarmonyAfter("dsp.common-api.CommonAPI")]
@@ -313,24 +366,39 @@ namespace OreEnrichment
         {
             try
             {
-                var t = Traverse.Create(__instance);
-                int current = t.Field<int>("currentType").Value;
-                var click = AccessTools.Method(typeof(UIRecipePicker), "OnTypeButtonClick");
-                var shown = new Dictionary<int, bool> { { tabIndex, false }, { preciousTab, false }, { preciousTab2, false }, { recycleTab, false } };
-                foreach (int tab in catalysisTabs) shown[tab] = false;
+                if (pickerCurrentTypeField == null || pickerProtoArrayField == null || pickerOnTypeClickMethod == null || tabButtonIndexField == null) return;
+                int current = (int)pickerCurrentTypeField.GetValue(__instance);
+                var shown = new Dictionary<int, bool>();
+                if (tabIndex > 0) shown[tabIndex] = false;
+                if (preciousTab > 0) shown[preciousTab] = false;
+                if (preciousTab2 > 0) shown[preciousTab2] = false;
+                if (recycleTab > 0) shown[recycleTab] = false;
+                foreach (int tab in catalysisTabs) if (tab > 0) shown[tab] = false;
+                var arg = new object[1];
                 foreach (int tab in new List<int>(shown.Keys))
                 {
-                    click.Invoke(__instance, new object[] { tab });
-                    foreach (var p in t.Field<RecipeProto[]>("protoArray").Value) shown[tab] |= p != null;
+                    arg[0] = tab;
+                    pickerOnTypeClickMethod.Invoke(__instance, arg);
+                    var arr = pickerProtoArrayField.GetValue(__instance) as RecipeProto[];
+                    if (arr != null) foreach (var p in arr) if (p != null) { shown[tab] = true; break; }
                 }
-                click.Invoke(__instance, new object[] { shown.TryGetValue(current, out bool visible) && !visible ? 1 : current });
-                foreach (var b in __instance.pickerTrans.GetComponentsInChildren<UITabButton>(true))
+                arg[0] = shown.TryGetValue(current, out bool visible) && !visible ? 1 : current;
+                pickerOnTypeClickMethod.Invoke(__instance, arg);
+                var allButtons = __instance.pickerTrans.GetComponentsInChildren<UITabButton>(true);
+                var hidden = new HashSet<int>();
+                foreach (var kv in shown) if (!kv.Value) hidden.Add(kv.Key);
+                foreach (var b in allButtons)
                 {
-                    int index = Traverse.Create(b).Field<int>("tabIndex").Value, hiddenBefore = 0;
-                    foreach (var kv in shown) if (!kv.Value && kv.Key < index) hiddenBefore++;
+                    int index = (int)tabButtonIndexField.GetValue(b);
                     if (shown.TryGetValue(index, out bool on)) b.gameObject.SetActive(on);
+                    else if (!b.gameObject.activeSelf) hidden.Add(index);
+                }
+                foreach (var b in allButtons)
+                {
+                    int index = (int)tabButtonIndexField.GetValue(b);
+                    int slot = TabLayout.Slot(index, hidden);
                     // CommonAPI places tab n at x 70n - 54; later tabs close the gaps of the hidden ones.
-                    ((RectTransform)b.transform).anchoredPosition = new Vector2(70 * (index - hiddenBefore) - 54, -75);
+                    ((RectTransform)b.transform).anchoredPosition = new Vector2(70 * slot - 54, -75);
                 }
             }
             catch (Exception e) { Log.LogWarning("Tab filter skipped: " + e.Message); }
@@ -362,21 +430,31 @@ namespace OreEnrichment
             catch (Exception e) { Log.LogError("Research not added, the recipes cannot be unlocked: " + e); }
             try { SetIcons(); }
             catch (Exception e) { Log.LogWarning("Recipe icons keep the product's picture: " + e.Message); }
-            try { Precious.Generate(preciousTab, preciousTab2, tabIndex, rowX, rowDx, rowY - 2 * RowGap, TechBase, TechBase + 1); }
-            catch (Exception e) { Log.LogError("Gold and silver recipes not added: " + e); }
-            try
+            if (enablePrecious)
             {
-                Recycling.Generate(new Vector2(rowX + Precious.TechNames.Length * rowDx, rowY - 2 * RowGap), TechBase);
-                Recycling.GenerateLevels(recycleTab, rowX, rowDx, rowY - 3 * RowGap, RowGap);
+                try { Precious.Generate(preciousTab, preciousTab2, tabIndex, rowX, rowDx, rowY - 2 * RowGap, TechBase, TechBase + 1); }
+                catch (Exception e) { Log.LogError("Gold and silver recipes not added: " + e); }
             }
-            catch (Exception e) { Log.LogError("Dark Fog recycling recipes not added: " + e); }
-            try
+            if (enableRecycling)
             {
-                var skip = new HashSet<int>(normals);  // the enrichment tiers already cover these
-                foreach (var a in alts) skip.Add(a.Id);
-                Catalysis.Generate(skip, catalysisTabs, rowX, rowDx, rowY - RowGap);
+                try
+                {
+                    float rx = rowX + (enablePrecious ? Precious.TechNames.Length * rowDx : 0f);
+                    Recycling.Generate(new Vector2(rx, rowY - 2 * RowGap), TechBase);
+                    Recycling.GenerateLevels(recycleTab, rowX, rowDx, rowY - 3 * RowGap, RowGap);
+                }
+                catch (Exception e) { Log.LogError("Dark Fog recycling recipes not added: " + e); }
             }
-            catch (Exception e) { Log.LogError("Catalysed recipes not added: " + e); }
+            if (enableCatalysis)
+            {
+                try
+                {
+                    var skip = new HashSet<int>(normals);  // the enrichment tiers already cover these
+                    foreach (var a in alts) skip.Add(a.Id);
+                    Catalysis.Generate(skip, catalysisTabs, rowX, rowDx, rowY - RowGap);
+                }
+                catch (Exception e) { Log.LogError("Catalysed recipes not added: " + e); }
+            }
             try { Precious.RefreshItemRecipes(); }
             catch (Exception e) { Log.LogWarning("Item tooltips do not list the new recipes: " + e.Message); }
         }
@@ -385,6 +463,48 @@ namespace OreEnrichment
         // glass from one stone, not two, and has no magnets at all). So amounts and time are taken from the normal
         // recipe the loaded game really has; a product without one loses its enrichment recipes.
         static readonly HashSet<int> normals = new HashSet<int>();
+
+        // Selects the normal recipe for (output, source): prefers single-output over multi-output (so vanilla DSP's
+        // Fire Ice -> Graphene + Hydrogen #32 still works), single-input over multi-input, and breaks ties by lowest recipe ID.
+        public static RecipeProto PickNormal(IEnumerable<RecipeProto> candidates, ICollection<int> mine, int output, int source, bool allowShared)
+        {
+            RecipeProto best = null;
+            int bestRank = int.MaxValue;
+            foreach (var c in candidates)
+            {
+                if (c == null || (mine != null && mine.Contains(c.ID))) continue;
+                if (c.Items == null || c.ItemCounts == null || c.Results == null || c.ResultCounts == null) continue;
+                if (c.Items.Length == 0 || c.Items.Length != c.ItemCounts.Length || c.Results.Length == 0 || c.Results.Length != c.ResultCounts.Length) continue;
+                if (c.Results[0] != output || Array.IndexOf(c.Items, source) < 0) continue;
+                bool multiIn = c.Items.Length > 1;
+                if (multiIn && !allowShared) continue;
+                bool multiOut = c.Results.Length > 1;
+                int rank = (multiIn ? 2 : 0) + (multiOut ? 1 : 0);
+                if (rank < bestRank || (rank == bestRank && c.ID < best.ID))
+                {
+                    best = c;
+                    bestRank = rank;
+                }
+            }
+            return best;
+        }
+
+        // Merges extra inputs of a multi-input normal recipe into (baseIn, baseInN) without creating duplicate item IDs.
+        public static void MergeInputs(int[] baseIn, int[] baseInN, int[] normIn, int[] normInN, int mainIdx, int batches, out int[] outIn, out int[] outInN)
+        {
+            var items = new List<int>(baseIn);
+            var counts = new List<int>(baseInN);
+            for (int k = 0; k < normIn.Length && k < normInN.Length; k++)
+            {
+                if (k == mainIdx) continue;
+                int id = normIn[k], add = batches * normInN[k];
+                int existing = items.IndexOf(id);
+                if (existing >= 0) counts[existing] += add;
+                else { items.Add(id); counts.Add(add); }
+            }
+            outIn = items.ToArray();
+            outInN = counts.ToArray();
+        }
 
         static void Adapt()
         {
@@ -396,14 +516,7 @@ namespace OreEnrichment
                 var a = alts[i];
                 if (a.Tech == 0) continue;
                 int ore = Tables.OreOf(a.In[0]), source = ore >= 0 ? Tables.Ores[ore] : a.In[0];
-                RecipeProto normal = null, shared = null;  // shared: the ore is one of several inputs (particle container)
-                foreach (var c in LDB.recipes.dataArray)
-                    if (c != null && !mine.Contains(c.ID) && c.Results.Length == 1 && c.Results[0] == a.Out[0] && Array.IndexOf(c.Items, source) >= 0)
-                    {
-                        if (c.Items.Length == 1) { normal = c; break; }
-                        if (shared == null) shared = c;
-                    }
-                normal = normal ?? (a.Id >= Tables.MoreEnrichBase ? shared : null);
+                RecipeProto normal = PickNormal(LDB.recipes.dataArray, mine, a.Out[0], source, a.Id >= Tables.MoreEnrichBase);
                 var r = recipes[i];
                 if (normal == null)
                 {
@@ -418,13 +531,26 @@ namespace OreEnrichment
                 if (inN != a.InN[0] || outN != a.OutN[0] || time != a.Time) changed++;
                 if (normal.Items.Length > 1)
                 {
-                    // The normal recipe's other inputs come along, as many batches of them as of the ore.
-                    var items = new List<int>(a.In);
-                    var counts = new List<int>(a.InN);
-                    for (int k = 0; k < normal.Items.Length; k++)
-                        if (k != main) { items.Add(normal.Items[k]); counts.Add(batches * normal.ItemCounts[k]); }
-                    a.In = r.Items = items.ToArray();
-                    a.InN = r.ItemCounts = counts.ToArray();
+                    // The normal recipe's other inputs come along, as many batches of them as of the ore (deduplicated).
+                    MergeInputs(a.In, a.InN, normal.Items, normal.ItemCounts, main, batches, out var mergedIn, out var mergedInN);
+                    a.In = r.Items = mergedIn;
+                    a.InN = r.ItemCounts = mergedInN;
+                }
+                if (normal.Results.Length > 1)
+                {
+                    // Carry byproducts from multi-output normal recipes (e.g. vanilla Fire Ice -> Graphene + Hydrogen) at normal batch count.
+                    var outs = new List<int> { a.Out[0] };
+                    var outCounts = new List<int> { outN };
+                    for (int k = 1; k < normal.Results.Length; k++)
+                    {
+                        int id = normal.Results[k], add = batches * normal.ResultCounts[k];
+                        int existing = outs.IndexOf(id);
+                        if (existing >= 0) outCounts[existing] += add;
+                        else { outs.Add(id); outCounts.Add(add); }
+                    }
+                    a.Out = r.Results = outs.ToArray();
+                    a.OutN = r.ResultCounts = outCounts.ToArray();
+                    changed++;
                 }
                 if (a.Id < Tables.MoreEnrichBase) normals.Add(normal.ID);  // later products keep their catalysed copies, which saves may use
                 a.Normal = Tables.TierIn[a.Tech - 1] * normal.ResultCounts[0];
@@ -463,6 +589,21 @@ namespace OreEnrichment
             }
             Insert(techs);
 
+            // Re-apply localized item names after ItemProto.Preload() (which resets .name from the stable English LDBTool Name key).
+            for (int o = 0; o < Tables.Ores.Length; o++)
+            {
+                var dust = LDB.items.Select(Tables.Dust(o));
+                if (dust != null) dust.name = Lang.F("{0} Dust", Lang.T(Tables.OreNames[o]));
+            }
+            if (enablePrecious)
+            {
+                for (int i = 0; i < Precious.Items.Length; i++)
+                {
+                    var pItem = LDB.items.Select(Precious.Items[i]);
+                    if (pItem != null) pItem.name = Lang.T(Precious.ItemNames[i]);
+                }
+            }
+
             // GenesisBook splits smelting and chemistry over more buildings; a recipe moves only if such a building exists.
             var buildings = new HashSet<int>();
             foreach (var item in LDB.items.dataArray)
@@ -474,6 +615,12 @@ namespace OreEnrichment
                 if (alts[i].GbType != 0 && buildings.Contains(alts[i].GbType)) { r.Type = (ERecipeType)alts[i].GbType; moved++; }
                 r.preTech = techs[alts[i].Tech];
                 if (alts[i].Tech > 0) r.name = (LDB.items.Select(r.Results[0])?.name ?? "") + " (" + Lang.T(alts[i].Tier) + ")";
+                else
+                {
+                    int oreIdx = alts[i].Ore >= 0 ? alts[i].Ore : alts[i].Col - 1;
+                    if (oreIdx >= 0 && oreIdx < Tables.OreNames.Length)
+                        r.name = Lang.F(alts[i].In.Length == 1 ? "{0} Ore Crushing" : "{0} Ore Washing", Lang.T(Tables.OreNames[oreIdx]));
+                }
                 r.description = Tables.Describe(alts[i], id => LDB.items.Select(id)?.name ?? "#" + id);
             }
             Log.LogInfo(moved + " recipes moved to other mods' building types; added " + recipes.Count + " recipes and " + techs.Length + " techs (ids " + techs[0].ID + "-" + techs[techs.Length - 1].ID + ") at x " + x0 + " y " + y0);
@@ -552,6 +699,31 @@ namespace OreEnrichment
             Append(LDB.techs, techs);
             foreach (var p in techs) p.Preload();
             foreach (var p in techs) p.Preload2();
+        }
+
+        // The deepest (latest) unlocking tech across all items in `items`, so multi-output recycling levels never open early.
+        internal static int TechUnlockingLatest(IEnumerable<int> items)
+        {
+            var cache = new Dictionary<int, int>();
+            int Depth(TechProto t)
+            {
+                if (t == null) return 0;
+                if (cache.TryGetValue(t.ID, out int known)) return known;
+                cache[t.ID] = 0;
+                int d = 0;
+                foreach (int[] pres in new[] { t.PreTechs, t.PreTechsImplicit })
+                    if (pres != null) foreach (int pre in pres) d = Math.Max(d, Depth(LDB.techs.Select(pre)) + 1);
+                return cache[t.ID] = d;
+            }
+            int bestId = 0, bestDepth = -1;
+            foreach (int item in items)
+            {
+                int tid = TechUnlocking(item);
+                if (tid <= 0) continue;
+                int d = Depth(LDB.techs.Select(tid));
+                if (d > bestDepth || (d == bestDepth && tid > bestId)) { bestDepth = d; bestId = tid; }
+            }
+            return bestId;
         }
 
         // The tech that unlocks a recipe making this item, so each tier opens when its additive exists on any tech tree.

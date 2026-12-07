@@ -95,8 +95,18 @@ namespace OreEnrichment
 
         internal static void Mark(RecipeProto r, Func<Sprite> picture, string badge)
         {
+            if (r == null) return;
+            bool exists = badgeOf.ContainsKey(r.ID);
             badgeOf[r.ID] = badge;
-            marked.Add(new KeyValuePair<RecipeProto, Func<Sprite>>(r, picture));
+            var entry = new KeyValuePair<RecipeProto, Func<Sprite>>(r, picture);
+            if (exists)
+            {
+                for (int i = 0; i < marked.Count; i++)
+                {
+                    if (marked[i].Key.ID == r.ID) { marked[i] = entry; return; }
+                }
+            }
+            marked.Add(entry);
         }
 
         static void SetSprites(bool withBadge)
@@ -114,43 +124,96 @@ namespace OreEnrichment
             }
         }
 
+        // If another mod still pushes DSP's 625-cell IconSet atlas past capacity, point any blank recipe
+        // entry to its primary product's atlas cell so replicator queues and pickers never render empty slots.
+        internal static int FillMissingRecipeIcons(uint[] recipeIdx, uint[] itemIdx, uint[] signalIdx, RecipeProto[] allRecipes, out bool signalChanged)
+        {
+            signalChanged = false;
+            if (recipeIdx == null || itemIdx == null || allRecipes == null) return 0;
+            int repaired = 0;
+            for (int i = 0; i < allRecipes.Length; i++)
+            {
+                var r = allRecipes[i];
+                if (r == null || r.ID <= 0 || r.ID >= recipeIdx.Length || recipeIdx[r.ID] != 0u) continue;
+                if (r.Results == null || r.Results.Length == 0) continue;
+                int outId = r.Results[0];
+                if (outId <= 0 || outId >= itemIdx.Length) continue;
+                uint fallback = itemIdx[outId];
+                if (fallback == 0u) continue;
+                recipeIdx[r.ID] = fallback;
+                repaired++;
+                int sigId = r.ID + 20000;
+                if (signalIdx != null && sigId >= 0 && sigId < signalIdx.Length && signalIdx[sigId] == 0u)
+                {
+                    signalIdx[sigId] = fallback;
+                    signalChanged = true;
+                }
+            }
+            return repaired;
+        }
+
         [HarmonyPrefix, HarmonyPatch(typeof(IconSet), nameof(IconSet.Create))]
         static void BeforeAtlas() => SetSprites(false);
 
         [HarmonyPostfix, HarmonyPatch(typeof(IconSet), nameof(IconSet.Create))]
-        static void AfterAtlas()
+        static void AfterAtlas(IconSet __instance)
         {
+            try
+            {
+                if (__instance != null && __instance.loaded)
+                {
+                    int repaired = FillMissingRecipeIcons(__instance.recipeIconIndex, __instance.itemIconIndex, __instance.signalIconIndex, LDB.recipes?.dataArray, out bool signalChanged);
+                    if (repaired > 0)
+                    {
+                        __instance.recipeIconIndexBuffer?.SetData(__instance.recipeIconIndex);
+                        if (signalChanged) __instance.signalIconIndexBuffer?.SetData(__instance.signalIconIndex);
+                        Plugin.Log?.LogInfo("Assigned product fallback atlas icons for " + repaired + " overflowed recipe(s).");
+                    }
+                }
+            }
+            catch (Exception e) { Plugin.Log?.LogWarning("Recipe icon atlas fallback failed: " + e.Message); }
+
             try { SetSprites(true); }
-            catch (Exception e) { Plugin.Log.LogWarning("Badged recipes keep plain pictures: " + e.Message); }
+            catch (Exception e) { Plugin.Log?.LogWarning("Badged recipes keep plain pictures: " + e.Message); }
         }
 
         static readonly Dictionary<RectTransform, List<Image>> overlays = new Dictionary<RectTransform, List<Image>>();
+
+        static Image NewBadgeImage(RectTransform grid)
+        {
+            var img = new GameObject("catalysis-badge", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            img.transform.SetParent(grid, false);
+            img.rectTransform.anchorMin = img.rectTransform.anchorMax = img.rectTransform.pivot = new Vector2(0f, 1f);
+            img.rectTransform.sizeDelta = new Vector2(40f, 40f);
+            img.raycastTarget = false;
+            return img;
+        }
 
         // One badge image per shown copy, placed by the recipe's own grid cell (46 wide, icons inset by 3).
         static void DrawBadges(RectTransform grid, RecipeProto[] shown)
         {
             if (grid == null || shown == null) return;
-            if (!overlays.TryGetValue(grid, out var pool)) overlays[grid] = pool = new List<Image>();
+            if (!overlays.TryGetValue(grid, out var pool))
+            {
+                var dead = new List<RectTransform>();
+                foreach (var k in overlays.Keys) if (k == null) dead.Add(k);
+                foreach (var k in dead) overlays.Remove(k);
+                overlays[grid] = pool = new List<Image>();
+            }
             int used = 0;
             foreach (var p in shown)
             {
                 if (p == null || !badgeOf.TryGetValue(p.ID, out string badge)) continue;
-                if (used == pool.Count)
-                {
-                    var img = new GameObject("catalysis-badge", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
-                    img.transform.SetParent(grid, false);
-                    img.rectTransform.anchorMin = img.rectTransform.anchorMax = img.rectTransform.pivot = new Vector2(0f, 1f);
-                    img.rectTransform.sizeDelta = new Vector2(40f, 40f);
-                    img.raycastTarget = false;
-                    pool.Add(img);
-                }
+                if (used == pool.Count) pool.Add(NewBadgeImage(grid));
+                else if (pool[used] == null) pool[used] = NewBadgeImage(grid);
                 int col = p.GridIndex % 100 - 1, row = p.GridIndex % 1000 / 100 - 1;
                 pool[used].sprite = Plugin.Icon(badge);
                 pool[used].rectTransform.anchoredPosition = new Vector2(col * 46 + 3, -row * 46 - 3);
-                pool[used].gameObject.SetActive(true);
+                if (!pool[used].gameObject.activeSelf) pool[used].gameObject.SetActive(true);
                 used++;
             }
-            for (int i = used; i < pool.Count; i++) pool[i].gameObject.SetActive(false);
+            for (int i = used; i < pool.Count; i++)
+                if (pool[i] != null && pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(false);
         }
 
         [HarmonyPostfix, HarmonyPatch(typeof(UIRecipePicker), "RefreshIcons")]
