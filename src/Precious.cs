@@ -26,7 +26,8 @@ namespace OreEnrichment
         public static readonly int[] Items = { Slime, GoldDust, SilverDust, GoldIngot, SilverIngot };
         public static readonly string[] ItemNames = { "Anode Slime", "Gold Dust", "Silver Dust", "Gold Ingot", "Silver Ingot" };
         public static readonly string[] ItemIcons = { "anode-slime", "gold-dust", "silver-dust", "gold-ingot", "silver-ingot" };
-        public const int ChainBase = 9601, VariantBase = 9620, TechBase = 1980;
+        public const int ChainBase = 9601, VariantBase = 9620;
+        public static int TechBase => Plugin.AstralActive ? 1836 : 1980;
         public const int RuleBase = 7000;  // rule variant id = RuleBase + id of the recipe it copies (<= 1999), so saves keep it
 
         // GenesisBook items; a recipe with one of them exists only while that item does.

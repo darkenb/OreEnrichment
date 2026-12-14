@@ -9,9 +9,9 @@ using CommonAPI.Systems;
 using HarmonyLib;
 using UnityEngine;
 
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
-[assembly: AssemblyInformationalVersion("1.2.1")]
+[assembly: AssemblyVersion("1.2.5.0")]
+[assembly: AssemblyFileVersion("1.2.5.0")]
+[assembly: AssemblyInformationalVersion("1.2.5")]
 
 namespace OreEnrichment
 {
@@ -175,7 +175,7 @@ namespace OreEnrichment
         }
     }
 
-    [BepInPlugin(Guid, "BUG_OreEnrichment", "1.2.1")]
+    [BepInPlugin(Guid, "BUG_OreEnrichment", "1.2.5")]
     [BepInDependency(CommonAPIPlugin.GUID)]
     [BepInDependency("me.xiaoye97.plugin.Dyson.LDBTool")]
     [BepInDependency(GenesisGuid, BepInDependency.DependencyFlags.SoftDependency)]  // loaded first, so Awake can see it
@@ -183,7 +183,9 @@ namespace OreEnrichment
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "bug.dsp.oreenrichment", IconRoot = "BUGOreEnrichment/", GenesisGuid = "org.LoShin.GenesisBook";
-        public const int TechBase = 1971;  // main tech page needs ids below 2000; GenesisBook ends at 1963
+        public const string AstralGuid = "com.jose.modjose.genesistest";
+        internal static bool AstralActive { get; private set; }
+        public static int TechBase => AstralActive ? 1827 : 1971;
         internal static ManualLogSource Log;
         static readonly List<RecipeProto> recipes = new List<RecipeProto>();
         static List<Alt> alts;
@@ -424,6 +426,7 @@ namespace OreEnrichment
         {
             if (techsBuilt) return;
             techsBuilt = true;
+            AstralActive = BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey(AstralGuid);
             try { Adapt(); }
             catch (Exception e) { Log.LogError("Recipes keep the vanilla ratios: " + e); }
             try { BuildTechs(); }

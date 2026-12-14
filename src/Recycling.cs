@@ -14,7 +14,8 @@ namespace OreEnrichment
     public static class Recycling
     {
         public const int Base = 9656, Count = 44;  // 9656-9699: inside the range BUG_CalculatorPatch keeps as alternatives
-        public const int TechId = 1984, LevelTechBase = 1850, MaxLevels = 3;  // main tech page ids stay below 2000; 1827-1899 is free in vanilla and GenesisBook
+        public static int TechId => Plugin.AstralActive ? 1840 : 1984;
+        public const int LevelTechBase = 1850, MaxLevels = 3;
 
         // Dark Fog Matrix 5201, Silicon-based Neuron 5202, Matter Recombinator 5203, Negentropy Singularity 5204, Core Element 5205, Energy Shard 5206.
         public static readonly int[] AmmoSources = { 5201, 5202, 5203, 5204, 5206, 5205 };

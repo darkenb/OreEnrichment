@@ -13,7 +13,8 @@ namespace OreEnrichment
     public static class Catalysis
     {
         public const int IdBase = 10000, MaxSourceId = 1999;  // copy id = IdBase + original id; the game's icon table ends at 12000
-        public const int TechBase = 1975, Batches = 3, Gain = 4, CellsPerTab = 14 * 7;  // tabs: Plugin.catalysisTabs
+        public static int TechBase => Plugin.AstralActive ? 1831 : 1975;
+        public const int Batches = 3, Gain = 4, CellsPerTab = 14 * 7;  // tabs: Plugin.catalysisTabs
         public static readonly int[] Catalysts = { 1114, 1120, 1123, 1124, 1127 };  // refined oil, hydrogen, graphene, carbon nanotube, strange matter
 
         static readonly string[] TechNames = { "Catalysis I", "Catalysis II", "Catalysis III", "Catalysis IV", "Catalysis V" };

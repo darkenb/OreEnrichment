@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.5
+
+- Halve the opacity of Astral replicator tabs. Hover and selection now tint only the thin outline, with a softer cyan for the selected category.
+
+## 1.2.4
+
+- Give Astral replicator tabs larger icons beside their labels, shared column widths and a cyan selection border. Keep Move items separate from the sandbox switch.
+
+## 1.2.3
+
+- Show Astral replicator categories in two rows with full-width labels and a separate space for Move items.
+
+## 1.2.2
+
+- Reserve a separate research range with Astral and fit the replicator tabs beside Astral's Move items control.
+
 ## 1.2.1
 
 - **Adapt (vanilla multi-output support)**: `PickNormal` now accepts multi-output normal recipes when no single-output recipe matches (carrying byproducts at normal batch ratio and breaking ties by lowest ID), so Fire Ice -> Graphene + Hydrogen enrichment works in vanilla DSP as well as GenesisBook. Overlapping inputs copied from multi-input normal recipes are merged instead of creating duplicate item IDs.

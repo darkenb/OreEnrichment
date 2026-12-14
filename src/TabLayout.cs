@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using CommonAPI.Systems;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace OreEnrichment
 {
@@ -16,6 +18,9 @@ namespace OreEnrichment
         static readonly FieldInfo showDropOnlyField = AccessTools.Field(typeof(UILootFilter), "showDropOnly");
         static readonly FieldInfo repCurrentTypeField = AccessTools.Field(typeof(UIReplicatorWindow), "currentType");
         static readonly MethodInfo repOnTypeClickMethod = AccessTools.Method(typeof(UIReplicatorWindow), "OnTypeButtonClick");
+        static readonly FieldInfo instantItemSwitch = AccessTools.Field(typeof(UIReplicatorWindow), "instantItemSwitch");
+        static readonly ConditionalWeakTable<UIReplicatorWindow, RectTransform[]> astralOrder =
+            new ConditionalWeakTable<UIReplicatorWindow, RectTransform[]>();
 
         // Slot of a visible tab once the hidden tabs before it are taken out.
         public static int Slot(int index, ICollection<int> hidden) => index - hidden.Count(h => h < index);
@@ -55,7 +60,7 @@ namespace OreEnrichment
         }
 
         [HarmonyPostfix, HarmonyPatch(typeof(UIReplicatorWindow), "_OnOpen")]
-        [HarmonyAfter("dsp.common-api.CommonAPI")]
+        [HarmonyAfter("dsp.common-api.CommonAPI", Plugin.AstralGuid)]
         static void Replicator(UIReplicatorWindow __instance)
         {
             try
@@ -73,12 +78,233 @@ namespace OreEnrichment
                     if (own.Contains(b.tabIndex) && !hidden.Contains(b.tabIndex)) b.gameObject.SetActive(true);
                     else if (!own.Contains(b.tabIndex) && !b.gameObject.activeSelf) hidden.Add(b.tabIndex);
                 }
-                // CommonAPI's places in the replicator: x = 70 * tab - 95.
-                Arrange(buttons, hidden, slot => new Vector2(70 * slot - 95, 50f));
+                if (Plugin.AstralActive)
+                {
+                    foreach (var b in buttons)
+                        if (hidden.Contains(b.tabIndex)) b.gameObject.SetActive(false);
+                    ArrangeAstral(__instance, buttons);
+                }
+                else
+                    Arrange(buttons, hidden, slot => new Vector2(70 * slot - 95, 50f));
                 if (repCurrentTypeField != null && repOnTypeClickMethod != null && hidden.Contains((int)repCurrentTypeField.GetValue(__instance)))
                     repOnTypeClickMethod.Invoke(__instance, new object[] { 1 });
             }
             catch (Exception e) { Plugin.Log.LogWarning("Replicator tabs left as they are: " + e.Message); }
+        }
+
+        static void ArrangeAstral(UIReplicatorWindow window, UITabButton[] buttons)
+        {
+            var first = window.typeButton1?.GetComponent<RectTransform>();
+            var second = window.typeButton2?.GetComponent<RectTransform>();
+            var instant = instantItemSwitch?.GetValue(window) as Component;
+            var mover = instant?.transform.parent.Find("JOSE mover") as RectTransform;
+            var grid = window.recipeBg?.rectTransform;
+            if (first == null || grid == null) return;
+
+            var parent = first.parent;
+            var order = astralOrder.GetValue(window, _ => buttons.Select(b => b.GetComponent<RectTransform>())
+                .Concat(new[] { first, second }).Where(r => r != null).Distinct()
+                .OrderBy(r => parent.InverseTransformPoint(r.TransformPoint(r.rect.center)).x).ToArray());
+            var tabs = order.Where(r => r != null && r.gameObject.activeSelf).ToArray();
+            if (tabs.Length == 0) return;
+
+            var leftTop = parent.InverseTransformPoint(grid.TransformPoint(new Vector3(grid.rect.xMin, grid.rect.yMax)));
+            var rightTop = parent.InverseTransformPoint(grid.TransformPoint(new Vector3(grid.rect.xMax, grid.rect.yMax)));
+            float left = leftTop.x, right = rightTop.x;
+            if (mover != null && mover.gameObject.activeSelf)
+            {
+                // In sandbox the game's own switch needs the space directly above Move items.
+                var home = moverHomes.GetValue(mover, m => new MoverHome { Position = m.anchoredPosition });
+                if (instant.gameObject.activeSelf) mover.anchoredPosition = home.Position;
+                else
+                {
+                    var edge = mover.TransformPoint(new Vector3(mover.rect.xMax, mover.rect.center.y));
+                    mover.position += parent.TransformPoint(new Vector3(right, leftTop.y + 48f)) - edge;
+                }
+                right = Math.Min(right, parent.InverseTransformPoint(mover.TransformPoint(new Vector3(mover.rect.xMin, 0f))).x - 8f);
+            }
+            int columns = (tabs.Length + 1) / 2;
+            if (right - left < columns * 40f) return;
+            var labels = tabs.Select(t => t.GetComponentsInChildren<Text>(true)).ToArray();
+            var widths = new float[columns];
+            for (int i = 0; i < tabs.Length; i++)
+                foreach (var label in labels[i])
+                {
+                    label.resizeTextForBestFit = false;
+                    label.fontSize = 14;
+                    label.horizontalOverflow = HorizontalWrapMode.Wrap;
+                    widths[i % columns] = Math.Max(widths[i % columns], label.preferredWidth);
+                }
+            FitColumns(widths, right - left);
+
+            // Both rows share edges. Keep the queue, recipe grid and its pointer coordinates intact.
+            float x = left;
+            for (int i = 0; i < tabs.Length; i++)
+            {
+                if (i == columns) x = left;
+                var tab = tabs[i];
+                float width = widths[i % columns];
+                tab.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
+                tab.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 38f);
+                var target = new Vector3(x + width * 0.5f, leftTop.y + (i < columns && tabs.Length > 1 ? 69f : 27f));
+                tab.position += parent.TransformPoint(target) - tab.TransformPoint(tab.rect.center);
+                x += width + Gap;
+
+                var icon = tab.GetComponent<UITabButton>()?.icon;
+                if (icon == null)
+                    icon = tab.GetComponentsInChildren<Image>(true).FirstOrDefault(img => img.transform != tab &&
+                        img.name.IndexOf("icon", StringComparison.OrdinalIgnoreCase) >= 0);
+                StyleFrame(tab, icon);
+                float size = Math.Min(32f, width * 0.38f);
+                float inset = icon == null ? 4f : size + 7f;
+                if (icon != null)
+                {
+                    icon.preserveAspect = true;
+                    PlaceTabContent(tab, icon.rectTransform, new Vector2(size, size), 4f + size / 2f - width / 2f, 0f);
+                }
+                foreach (var label in labels[i])
+                {
+                    label.alignment = TextAnchor.MiddleLeft;
+                    label.resizeTextForBestFit = true;
+                    label.resizeTextMinSize = 10;
+                    label.resizeTextMaxSize = 14;
+                    // Leave the upper right corner free for BasicModPack's craftable marker.
+                    PlaceTabContent(tab, label.rectTransform, new Vector2(width - inset - 5f, 20f), (inset - 5f) / 2f, -3f);
+                }
+            }
+        }
+
+        const float Gap = 4f;
+        sealed class MoverHome { internal Vector2 Position; }
+        static readonly ConditionalWeakTable<RectTransform, MoverHome> moverHomes = new ConditionalWeakTable<RectTransform, MoverHome>();
+
+        // Share spare space between columns, giving longer translated names more of the width.
+        public static void FitColumns(float[] widths, float available)
+        {
+            if (widths.Length == 0) return;
+            float room = available - Gap * (widths.Length - 1);
+            float floor = Math.Min(82f, room / widths.Length);
+            float extra = Math.Max(0f, room - floor * widths.Length);
+            for (int i = 0; i < widths.Length; i++)
+                widths[i] = Math.Max(0f, Math.Min(96f, widths[i]) + 44f - floor);
+            float wanted = widths.Sum();
+            float share = wanted > extra ? extra / wanted : 1f;
+            float common = Math.Min(98f, floor + Math.Max(0f, extra - wanted) / widths.Length);
+            for (int i = 0; i < widths.Length; i++) widths[i] = common + share * widths[i];
+        }
+
+        const float StaticOpacity = 0.30f * 0.5f;
+        static Sprite frameSprite, fillSprite;
+
+        // Keep the bevel corners transparent on both layers, including the sliced edge strips.
+        public static float TabPixelAlpha(int edge, bool outline) =>
+            outline ? (edge == 0 ? 1f : 0f) : (edge > 0 ? 0.24f : 0f);
+
+        // A shared sliced trim keeps the border one pixel wide even on longer tabs.
+        static Sprite CreateTabSprite(bool outline)
+        {
+            const int n = 12;
+            var texture = new Texture2D(n, n, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp
+            };
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    int dx = Math.Min(x, n - 1 - x), dy = Math.Min(y, n - 1 - y);
+                    int edge = Math.Min(Math.Min(dx, dy), dx + dy - 3);
+                    texture.SetPixel(x, y, new Color(1f, 1f, 1f, TabPixelAlpha(edge, outline)));
+                }
+            texture.Apply(false, false);
+            var sprite = Sprite.Create(texture, new Rect(0f, 0f, n, n), new Vector2(0.5f, 0.5f),
+                100f, 0, SpriteMeshType.FullRect, new Vector4(5f, 5f, 5f, 5f));
+            sprite.hideFlags = HideFlags.HideAndDontSave;
+            return sprite;
+        }
+
+        static void SetStaticFill(Image frame, Color tint)
+        {
+            const string name = "BUG tab fill";
+            var fill = frame.transform.Find(name)?.GetComponent<Image>();
+            if (fill == null)
+            {
+                var layer = new GameObject(name, typeof(RectTransform), typeof(Image));
+                layer.transform.SetParent(frame.transform, false);
+                layer.transform.SetAsFirstSibling();
+                fill = layer.GetComponent<Image>();
+                fill.raycastTarget = false;
+                fill.material = frame.material;
+                var rect = fill.rectTransform;
+                rect.anchorMin = Vector2.zero;
+                rect.anchorMax = Vector2.one;
+                rect.offsetMin = rect.offsetMax = Vector2.zero;
+            }
+            if (fillSprite == null) fillSprite = CreateTabSprite(false);
+            fill.sprite = fillSprite;
+            fill.type = Image.Type.Sliced;
+            fill.color = tint;
+        }
+
+        static void StyleFrame(RectTransform tab, Image icon)
+        {
+            var button = tab.GetComponent<UIButton>() ?? tab.GetComponent<UITabButton>()?.button;
+            if (button == null) return;
+            // Reuse the button's own highlighted state and hover handling. Never resize its hit area on hover.
+            var transitions = button.transitions ?? new UIButton.Transition[0];
+            var skin = transitions.FirstOrDefault(t => t?.target is Image img && img != icon &&
+                (img.transform == tab || img.rectTransform.rect.width >= 48f || img.sprite == frameSprite && frameSprite != null));
+            var frame = skin?.target as Image ?? tab.GetComponent<Image>();
+            if (frame == null || frame == icon)
+            {
+                var background = new GameObject("BUG tab frame", typeof(RectTransform), typeof(Image));
+                background.transform.SetParent(tab, false);
+                background.transform.SetAsFirstSibling();
+                frame = background.GetComponent<Image>();
+                frame.raycastTarget = false;
+            }
+            if (skin == null)
+            {
+                skin = new UIButton.Transition { target = frame };
+                button.transitions = transitions.Concat(new[] { skin }).ToArray();
+            }
+            if (frame.transform.parent == tab)
+            {
+                var rt = frame.rectTransform;
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.one;
+                rt.offsetMin = rt.offsetMax = Vector2.zero;
+            }
+            else if (frame.transform != tab)
+                PlaceTabContent(tab, frame.rectTransform, tab.rect.size, 0f, 0f);
+            var idle = new Color(0.38f, 0.66f, 0.82f, StaticOpacity);
+            SetStaticFill(frame, idle);
+            // Only the hollow outline receives UIButton transitions. The default UI material avoids additive glow.
+            if (frameSprite == null) frameSprite = CreateTabSprite(true);
+            frame.material = null;
+            frame.sprite = frameSprite;
+            frame.type = Image.Type.Sliced;
+            frame.preserveAspect = false;
+            frame.fillCenter = false;
+            skin.normalColor = idle;
+            skin.mouseoverColor = new Color(0.39f, 0.75f, 0.89f, 0.48f);
+            skin.pressedColor = skin.highlightColorOverride = new Color(0.34f, 0.84f, 0.94f, 0.85f);
+            // Both vanilla and CommonAPI make the selected button non-interactable.
+            // UIButton resets disabled targets before interpolation on every update.
+            skin.disabledColor = skin.highlightColorOverride;
+            skin.mouseoverSize = skin.pressedSize = skin.highlightSizeMultiplier = 1f;
+            skin.alphaOnly = false;
+            skin.damp = 0.35f;
+            frame.transform.localScale = Vector3.one;
+            frame.color = button.highlighted ? skin.highlightColorOverride : skin.normalColor;
+            button.updating = true;
+        }
+
+        static void PlaceTabContent(RectTransform tab, RectTransform child, Vector2 size, float x, float y)
+        {
+            child.anchorMin = child.anchorMax = child.pivot = new Vector2(0.5f, 0.5f);
+            child.localScale = Vector3.one;
+            child.sizeDelta = size;
+            child.position = tab.TransformPoint(new Vector3(tab.rect.center.x + x, tab.rect.center.y + y));
         }
     }
 }
