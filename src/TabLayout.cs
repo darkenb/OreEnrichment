@@ -85,11 +85,49 @@ namespace OreEnrichment
                     ArrangeAstral(__instance, buttons);
                 }
                 else
+                {
                     Arrange(buttons, hidden, slot => new Vector2(70 * slot - 95, 50f));
+                    MoveSwitch(__instance);
+                }
                 if (repCurrentTypeField != null && repOnTypeClickMethod != null && hidden.Contains((int)repCurrentTypeField.GetValue(__instance)))
                     repOnTypeClickMethod.Invoke(__instance, new object[] { 1 });
             }
             catch (Exception e) { Plugin.Log.LogWarning("Replicator tabs left as they are: " + e.Message); }
+        }
+
+        static readonly FieldInfo[] sandboxRow = new[] { "batchSwitch", "sandboxAddUsefulItemButton", "sandboxClearPackageButton" }
+            .Select(n => AccessTools.Field(typeof(UIReplicatorWindow), n)).Where(f => f != null).ToArray();
+
+        // In sandbox the game's free items switch sits at the right end of the tab row, where this mod's tabs now reach:
+        // move it, with any sandbox control sharing its row, into the empty header band beside the queue caption.
+        static void MoveSwitch(UIReplicatorWindow window)
+        {
+            var toggle = (instantItemSwitch?.GetValue(window) as Component)?.transform as RectTransform;
+            var frame = window.windowRect;
+            if (toggle == null || frame == null || !toggle.gameObject.activeSelf) return;
+            var parent = toggle.parent;
+            // The label is the switch's child: centre everything it shows.
+            float xMin = float.MaxValue, xMax = float.MinValue, yMin = float.MaxValue, yMax = float.MinValue;
+            foreach (var r in toggle.GetComponentsInChildren<RectTransform>())
+                foreach (var corner in new[] { new Vector3(r.rect.xMin, r.rect.yMin), new Vector3(r.rect.xMax, r.rect.yMax) })
+                {
+                    var q = parent.InverseTransformPoint(r.TransformPoint(corner));
+                    xMin = Math.Min(xMin, q.x); xMax = Math.Max(xMax, q.x);
+                    yMin = Math.Min(yMin, q.y); yMax = Math.Max(yMax, q.y);
+                }
+            // Label starts just right of the "Replication queue" caption, centred on its line.
+            var target = parent.InverseTransformPoint(frame.TransformPoint(new Vector3(frame.rect.xMin + 210f, frame.rect.yMax - 57f)));
+            // Share the line of DSPCompleteReplicatorQueue's button when it is there.
+            if (window.transform.Find("panel-bg/DSPCompleteReplicatorQueueButton") is RectTransform queue && queue.gameObject.activeSelf)
+                target.y = parent.InverseTransformPoint(queue.TransformPoint(queue.rect.center)).y;
+            var delta = new Vector3(target.x - xMin, target.y - (yMin + yMax) / 2f, 0f);
+            if (delta.sqrMagnitude < 0.01f) return;
+            float row = parent.InverseTransformPoint(toggle.position).y;
+            foreach (var field in sandboxRow)
+                if ((field.GetValue(window) as Component)?.transform is RectTransform other && other.parent == parent &&
+                    Math.Abs(parent.InverseTransformPoint(other.position).y - row) < 30f)
+                    other.localPosition += delta;
+            toggle.localPosition += delta;
         }
 
         static void ArrangeAstral(UIReplicatorWindow window, UITabButton[] buttons)

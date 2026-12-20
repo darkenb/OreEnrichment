@@ -9,9 +9,9 @@ using CommonAPI.Systems;
 using HarmonyLib;
 using UnityEngine;
 
-[assembly: AssemblyVersion("1.2.5.0")]
-[assembly: AssemblyFileVersion("1.2.5.0")]
-[assembly: AssemblyInformationalVersion("1.2.5")]
+[assembly: AssemblyVersion("1.2.6.0")]
+[assembly: AssemblyFileVersion("1.2.6.0")]
+[assembly: AssemblyInformationalVersion("1.2.6")]
 
 namespace OreEnrichment
 {
@@ -175,7 +175,7 @@ namespace OreEnrichment
         }
     }
 
-    [BepInPlugin(Guid, "BUG_OreEnrichment", "1.2.5")]
+    [BepInPlugin(Guid, "BUG_OreEnrichment", "1.2.6")]
     [BepInDependency(CommonAPIPlugin.GUID)]
     [BepInDependency("me.xiaoye97.plugin.Dyson.LDBTool")]
     [BepInDependency(GenesisGuid, BepInDependency.DependencyFlags.SoftDependency)]  // loaded first, so Awake can see it

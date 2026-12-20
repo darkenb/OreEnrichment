@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.6
+
+- Without Astral, sandbox mode: the game's free items switch moves to the empty header band above the replication queue, so the replicator tabs no longer run under it.
+
 ## 1.2.5
 
 - Halve the opacity of Astral replicator tabs. Hover and selection now tint only the thin outline, with a softer cyan for the selected category.
