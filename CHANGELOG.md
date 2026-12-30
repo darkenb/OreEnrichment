@@ -6,19 +6,8 @@
 
 ## 1.2.5
 
-- Halve the opacity of Astral replicator tabs. Hover and selection now tint only the thin outline, with a softer cyan for the selected category.
-
-## 1.2.4
-
-- Give Astral replicator tabs larger icons beside their labels, shared column widths and a cyan selection border. Keep Move items separate from the sandbox switch.
-
-## 1.2.3
-
-- Show Astral replicator categories in two rows with full-width labels and a separate space for Move items.
-
-## 1.2.2
-
-- Reserve a separate research range with Astral and fit the replicator tabs beside Astral's Move items control.
+- With Astral, use a separate research range.
+- With Astral, show the replicator categories in two rows, with larger icons beside full-width labels, clear of Astral's Move items control and the sandbox switch. Hover and selection tint only the thin outline.
 
 ## 1.2.1
 
